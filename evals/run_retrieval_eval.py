@@ -3,6 +3,7 @@
 Ingests the SciFact corpus through the service's own path (upload, ingestion job, chunking,
 embedding), runs every test query in keyword, vector and hybrid mode, and reports
 document-level Recall@5, Recall@10, MRR@10 and nDCG@10 plus per-query search latency.
+Before timing, the tables are analyzed and every mode runs a short untimed warm-up.
 
 Chunks are mapped back to the corpus document they came from and de-duplicated before
 scoring, so the numbers are comparable in kind (not necessarily in value) to the
@@ -67,6 +68,8 @@ MODES: tuple[SearchMode, ...] = get_args(SearchMode)
 # Chunks retrieved per query before mapping to documents; the API's maximum `k`.
 DEFAULT_DEPTH = 50
 INGEST_TIMEOUT_SECONDS = 3600
+# Queries run untimed in every mode before measuring, so no mode pays for cold caches.
+WARM_UP_QUERIES = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +259,37 @@ async def process_until_ingested(
         await asyncio.sleep(2)
 
 
+async def settle(
+    settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    embedder: Embedder,
+    tuning: VectorSearchTuning,
+    dataset: Dataset,
+    collection_id: uuid.UUID,
+    modes: list[SearchMode],
+    depth: int,
+) -> None:
+    """Prepare for timing: fresh planner statistics, then warm caches in every mode.
+
+    After a bulk load the planner's statistics are stale until autovacuum analyzes the tables,
+    which would otherwise happen in the middle of whichever mode is timed first.
+    """
+    async with sessionmaker() as session:
+        await session.execute(text("ANALYZE documents, chunks"))
+        await session.commit()
+    for query in list(dataset.queries.values())[:WARM_UP_QUERIES]:
+        for mode in modes:
+            async with sessionmaker() as session:
+                service = SearchService(
+                    session,
+                    embedder,
+                    tuning,
+                    candidates=settings.retrieval_candidates,
+                    rrf_k=settings.rrf_k,
+                )
+                await service.search(collection_id, query, k=depth, mode=mode)
+
+
 async def evaluate_mode(
     settings: Settings,
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -355,6 +389,16 @@ async def main(args: argparse.Namespace) -> None:
         print(
             f"Ingested {ingested.documents} documents into {ingested.chunks} chunks "
             f"in {ingested.seconds:.0f}s ({ingested.failed} failed)"
+        )
+        await settle(
+            settings,
+            sessionmaker,
+            embedder,
+            tuning,
+            dataset,
+            collection.id,
+            args.modes,
+            args.depth,
         )
         results: dict[str, dict[str, Any]] = {}
         for mode in args.modes:
