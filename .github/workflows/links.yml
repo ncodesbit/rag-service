@@ -1,0 +1,27 @@
+name: Links
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.md", ".github/workflows/links.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["**.md", ".github/workflows/links.yml"]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check Markdown links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Relative links and external URLs; localhost examples in the docs are skipped.
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress --exclude-loopback './**/*.md'
