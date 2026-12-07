@@ -4,9 +4,11 @@
 
 name: rag-service
 
+# One image for every app process. Only `migrate` builds it (it always runs first); api and
+# worker reuse the tag, since several services building one tag at once race each other.
 x-app: &app
-  build: .
   image: rag-service:local
+  pull_policy: never
   environment:
     DATABASE_URL: postgresql+asyncpg://rag:rag@postgres:5432/rag
     REDIS_URL: redis://redis:6379/0
@@ -49,6 +51,8 @@ services:
 
   migrate:
     <<: *app
+    build: .
+    pull_policy: build
     command: ["alembic", "upgrade", "head"]
     restart: "no"
     depends_on:
