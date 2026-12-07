@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev worker lint format typecheck test test-integration up down migrate eval
+.PHONY: help install dev worker lint format typecheck test test-integration up down smoke migrate eval
 
 UV ?= uv
 COMPOSE ?= docker compose
@@ -41,6 +41,9 @@ up: ## Build and start Postgres, Redis, migrations, API and worker
 
 down: ## Stop the stack (data volumes are kept)
 	$(COMPOSE) down
+
+smoke: ## Upload, search and ask against the running stack (see scripts/smoke.sh)
+	scripts/smoke.sh
 
 migrate: ## Apply database migrations to DATABASE_URL
 	$(UV) run alembic upgrade head

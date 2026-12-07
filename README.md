@@ -92,7 +92,9 @@ curl -N -X POST "$BASE/v1/collections/$COLLECTION/ask" \
 ```
 
 Drop `"stream": true` to get the whole answer as one JSON object. Interactive OpenAPI docs are
-at http://localhost:8000/docs. `make down` stops the stack and keeps the data volumes.
+at http://localhost:8000/docs. `make smoke` runs the same upload, search and ask sequence as a
+check (CI runs it against the compose stack on every push). `make down` stops the stack and
+keeps the data volumes.
 
 ## Local development
 
@@ -303,6 +305,7 @@ include the data.
 │   └── integration/    # real Postgres + pgvector
 ├── evals/              # BEIR SciFact retrieval eval; results/ holds JSON reports
 ├── docs/               # api.md (HTTP contract), architecture.md
+├── scripts/smoke.sh    # end-to-end check against a running stack
 ├── Dockerfile          # multi-stage, non-root runtime
 ├── docker-compose.yml  # postgres, redis, migrate, api, worker
 └── Makefile
