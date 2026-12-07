@@ -63,11 +63,65 @@ def test_chunks_respect_size_and_never_split_words() -> None:
         assert set(chunk.text.split()) <= words, "a word was cut in half"
 
 
+def shared_overlap(previous: str, current: str, overlap: int) -> str:
+    """The longest start of `current` (up to `overlap` characters) that ends `previous`."""
+    for length in range(min(overlap, len(current)), 0, -1):
+        if previous.endswith(current[:length]):
+            return current[:length]
+    return ""
+
+
 def test_consecutive_chunks_overlap() -> None:
     chunks = chunk_text(LOREM * 20, markdown=False, size=400, overlap=80)
+    assert len(chunks) > 3
     for previous, current in pairwise(chunks):
-        head = current.text[:40]
-        assert head in previous.text, "next chunk should start with the tail of the previous"
+        assert shared_overlap(previous.text, current.text, 80), "next chunk repeats no tail"
+
+
+def test_overlap_starts_on_a_sentence_when_one_is_in_reach() -> None:
+    # The longest LOREM sentence is 93 characters, so a 120-character window always holds a
+    # sentence start; every continuation chunk should open on one (all start with a capital).
+    chunks = chunk_text(LOREM * 20, markdown=False, size=400, overlap=120)
+    for previous, current in pairwise(chunks):
+        assert shared_overlap(previous.text, current.text, 120)
+        assert current.text[0].isupper(), current.text[:40]
+
+
+def test_overlap_starts_on_a_list_item() -> None:
+    items = "\n".join(f"- item {i} needs a few words to fill the line" for i in range(12))
+    chunks = chunk_text(items, markdown=True, size=200, overlap=70)
+    assert len(chunks) > 2
+    for chunk in chunks[1:]:
+        assert chunk.text.startswith("- item "), chunk.text[:30]
+    for chunk in chunks:
+        # A list split across pieces keeps one item per line.
+        assert all(line.startswith("- item ") for line in chunk.text.split("\n")), chunk.text
+
+
+def test_overlap_prefers_a_sentence_to_a_wrapped_line() -> None:
+    sentence = "This sentence is long enough that a hard wrap\nsplits it across two lines. "
+    chunks = chunk_text(sentence * 20, markdown=True, size=300, overlap=120)
+    assert len(chunks) > 3
+    for chunk in chunks[1:]:
+        assert chunk.text.startswith("This sentence"), chunk.text[:30]
+
+
+def test_overlap_starts_on_a_line_in_code() -> None:
+    code = "\n".join(f"    call_number_{i}(argument)" for i in range(30))
+    chunks = chunk_text(f"```\n{code}\n```", markdown=True, size=200, overlap=60)
+    assert len(chunks) > 2
+    for chunk in chunks[1:]:
+        assert chunk.text.startswith("call_number_"), chunk.text[:30]
+        assert all(line.strip().startswith("call_number_") for line in chunk.text.split("\n")[:-1])
+
+
+def test_overlap_falls_back_to_a_word_without_sentence_breaks() -> None:
+    text = " ".join(f"word{i}" for i in range(200))
+    chunks = chunk_text(text, markdown=False, size=150, overlap=40)
+    for previous, current in pairwise(chunks):
+        tail = shared_overlap(previous.text, current.text, 40)
+        assert tail.startswith("word"), "overlap should start on a whole word"
+        assert previous.text[-len(tail) - 1] == " "
 
 
 def test_paragraphs_are_packed_together_up_to_size() -> None:

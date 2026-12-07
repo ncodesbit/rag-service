@@ -5,7 +5,8 @@ Markdown is split into sections by ATX headings (`#`..`######`), tracking the he
 Within a section, paragraphs are packed greedily up to `size` characters; a paragraph that is
 too large on its own is split at sentence boundaries, then word boundaries, and only as a last
 resort (a single "word" longer than `size`) at a fixed width. Consecutive chunks of the same
-section overlap by roughly `overlap` characters, trimmed so the overlap starts on a word.
+section overlap by up to `overlap` characters, starting on a sentence, list item or table
+row when one begins inside that window, otherwise on a line, otherwise on a word.
 
 Chunks never span sections, so each chunk's heading is exact.
 """
@@ -35,6 +36,9 @@ _ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$"
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])[\"')\]]*\s+|\n+")
 _WORD = re.compile(r"\S+\s*")
+# Where an overlap may start: after a sentence, or before a list item, quote or table row.
+_OVERLAP_START = re.compile(r"(?<=[.!?])[\"')\]]*\s+|\n+(?=[ \t]*(?:[-*+>|]|\d+[.)])[ \t])")
+_LINE_START = re.compile(r"\n+")
 
 
 def chunk_text(
@@ -113,8 +117,8 @@ def _pack_section(paragraphs: tuple[str, ...], size: int, overlap: int) -> list[
     chunks: list[str] = []
     current = ""
     for paragraph in paragraphs:
-        for index, piece in enumerate(_split_oversized(paragraph, size)):
-            separator = "\n\n" if index == 0 else " "
+        for index, (piece, joiner) in enumerate(_split_oversized(paragraph, size)):
+            separator = "\n\n" if index == 0 else joiner
             if not current:
                 current = piece
             elif len(current) + len(separator) + len(piece) <= size:
@@ -128,9 +132,14 @@ def _pack_section(paragraphs: tuple[str, ...], size: int, overlap: int) -> list[
     return chunks
 
 
-def _split_oversized(paragraph: str, size: int) -> list[str]:
+def _split_oversized(paragraph: str, size: int) -> list[tuple[str, str]]:
+    """Split a paragraph into pieces of at most `size` characters.
+
+    Each piece comes with the separator that rejoins it to the one before: a newline where the
+    paragraph broke at a line (list items, code), otherwise a space.
+    """
     if len(paragraph) <= size:
-        return [paragraph]
+        return [(paragraph, " ")]
     pieces: list[str] = []
     for group in _pack_units(_cut(paragraph, _SENTENCE_BOUNDARY), size):
         if len(group.strip()) <= size:
@@ -142,7 +151,14 @@ def _split_oversized(paragraph: str, size: int) -> list[str]:
                 pieces.append(piece)
             else:  # one unbroken token longer than a chunk
                 pieces.extend(piece[i : i + size] for i in range(0, len(piece), size))
-    return [piece for piece in pieces if piece]
+    joined: list[tuple[str, str]] = []
+    cursor = 0
+    for piece in filter(None, pieces):
+        found = paragraph.find(piece, cursor)
+        gap = paragraph[cursor:found] if found >= 0 else ""
+        joined.append((piece, "\n" if "\n" in gap else " "))
+        cursor = found + len(piece) if found >= 0 else cursor
+    return joined
 
 
 def _cut(text: str, boundary: re.Pattern[str]) -> list[str]:
@@ -173,11 +189,21 @@ def _pack_units(units: list[str], size: int) -> list[str]:
 
 
 def _overlap_tail(text: str, overlap: int) -> str:
+    """The end of `text` to repeat at the start of the next chunk: at most `overlap` characters.
+
+    The tail starts at the earliest sentence, list item, quote or table row that begins inside
+    that window. Failing that it starts on a line (code, hard-wrapped text), then on a word.
+    """
     if overlap == 0:
         return ""
     start = len(text) - overlap
     if start <= 0:
         return text
+    # Searching from `start - 1` lets a match begin on the character just before the window
+    # (and the lookbehind see a full stop before that), while still ending inside it.
+    for pattern in (_OVERLAP_START, _LINE_START):
+        if boundary := pattern.search(text, start - 1):
+            return text[boundary.end() :].strip()
     while start < len(text) and not text[start - 1].isspace():
         start += 1
     return text[start:].strip()
