@@ -10,7 +10,8 @@ Rankers (all match chunks containing any query term unless noted):
 - `ts_rank_cd_all_terms`: same, but chunks must contain every term (websearch_to_tsquery AND)
 - `ts_rank`: Postgres frequency ranking
 - `ts_rank_len_norm`: `ts_rank` divided by 1 + log(document length)
-- `idf`: sum of the BM25 inverse document frequency of matched terms (what the service uses)
+- `idf`: sum of the BM25 inverse document frequency of matched terms, run through the
+  service's own keyword search
 
 Usage:
     uv run python evals/run_retrieval_eval.py --keep --modes vector
@@ -53,27 +54,6 @@ RANKERS: dict[str, str] = {
     ),
     "ts_rank": _ANY_TERM.format(rank="ts_rank(tsv, q)"),
     "ts_rank_len_norm": _ANY_TERM.format(rank="ts_rank(tsv, q, 1)"),
-    "idf": """
-        WITH terms AS (
-            SELECT DISTINCT quote_literal(lexeme)::tsquery AS term
-            FROM unnest(tsvector_to_array(to_tsvector('english', :question))) AS lexeme
-        ),
-        corpus AS (SELECT count(*)::float8 AS n FROM chunks WHERE collection_id = :cid),
-        weighted AS (
-            SELECT t.term, ln((corpus.n - df.n + 0.5) / (df.n + 0.5) + 1) AS idf
-            FROM terms t CROSS JOIN corpus
-            CROSS JOIN LATERAL (
-                SELECT count(*)::float8 AS n FROM chunks c
-                WHERE c.collection_id = :cid AND c.tsv @@ t.term
-            ) df
-        )
-        SELECT c.id, c.document_id
-        FROM chunks c JOIN weighted w ON c.tsv @@ w.term
-        WHERE c.collection_id = :cid
-        GROUP BY c.id, c.document_id
-        ORDER BY sum(w.idf) DESC, c.id
-        LIMIT :depth
-    """,
 }
 
 Scores = tuple[float, float, float, float]
@@ -154,8 +134,12 @@ async def main() -> None:
                 "any_terms": any_terms(question),
                 "depth": DEPTH,
             }
-            for name, sql in RANKERS.items():
-                keyword_rows = (await session.execute(text(sql), params)).all()
+            rankings = {
+                name: (await session.execute(text(sql), params)).all()
+                for name, sql in RANKERS.items()
+            }
+            rankings["idf"] = await search._keyword(collection_id, question, limit=DEPTH)
+            for name, keyword_rows in rankings.items():
                 chunk_doc.update({row.id: row.document_id for row in keyword_rows})
                 keyword_ids = [row.id for row in keyword_rows]
                 totals.setdefault(f"{name}", []).append(score(docs(keyword_ids), grades))

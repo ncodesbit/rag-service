@@ -30,6 +30,14 @@ SearchMode = Literal["hybrid", "vector", "keyword"]
 # Terms come from `to_tsvector('english', query)`, so they are stemmed and stop words are gone,
 # matching the stored `tsv` column. Each lexeme is matched as an exact tsquery term, so no
 # user text is ever parsed as tsquery syntax.
+#
+# The query works like an inverted index: one GIN index scan per term fetches its posting list,
+# whose length is the term's document frequency, and scores come from unnesting the lists. An
+# aggregate inside a LATERAL subquery is never flattened into a join, so the planner cannot
+# swap those index scans for matching every chunk against every term. (A plain join on
+# `tsv @@ term` got that plan once statistics were fresh: 56 ms instead of 6 ms at the median
+# on SciFact's 10,099 chunks.) Scores are summed in a fixed order so chunks matching the same
+# terms tie exactly and fall back to id order.
 _KEYWORD_SEARCH = text(
     """
     WITH terms AS (
@@ -39,22 +47,23 @@ _KEYWORD_SEARCH = text(
     corpus AS (
         SELECT count(*)::float8 AS n FROM chunks WHERE collection_id = :collection_id
     ),
-    weighted AS (
-        SELECT t.term, ln((corpus.n - df.n + 0.5) / (df.n + 0.5) + 1) AS idf
+    postings AS MATERIALIZED (
+        SELECT p.ids, ln((corpus.n - p.df + 0.5) / (p.df + 0.5) + 1) AS idf
         FROM terms t
         CROSS JOIN corpus
         CROSS JOIN LATERAL (
-            SELECT count(*)::float8 AS n FROM chunks c
+            SELECT array_agg(c.id) AS ids, count(*)::float8 AS df
+            FROM chunks c
             WHERE c.collection_id = :collection_id AND c.tsv @@ t.term
-        ) df
+        ) p
+        WHERE p.df > 0
     ),
     ranked AS (
-        SELECT c.id, sum(w.idf) AS score
-        FROM chunks c
-        JOIN weighted w ON c.tsv @@ w.term
-        WHERE c.collection_id = :collection_id
-        GROUP BY c.id
-        ORDER BY score DESC, c.id
+        SELECT matched.id, sum(p.idf ORDER BY p.idf) AS score
+        FROM postings p
+        CROSS JOIN LATERAL unnest(p.ids) AS matched(id)
+        GROUP BY matched.id
+        ORDER BY score DESC, matched.id
         LIMIT :limit
     )
     SELECT c.id, c.document_id, d.filename, c.ordinal, c.heading, c.text, r.score
