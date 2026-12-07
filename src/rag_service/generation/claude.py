@@ -57,7 +57,9 @@ SYSTEM_PROMPT = (
     "Ground every factual statement in those results and cite them. If the results do not "
     "contain the answer, say so plainly instead of guessing, and mention what the results do "
     "cover if that is useful. Be concise: short paragraphs, or a list when the answer has "
-    "several parts."
+    "several parts. Write plain text rather than Markdown: the answer is displayed as-is, so "
+    "asterisks, pound signs and table pipes would show up literally. Start list items with a "
+    "hyphen on a new line."
 )
 
 CREDENTIALS_HINT = (
