@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment: only the example file is tracked
+.env*
+!.env.example
+
+# Evaluation data (downloaded at runtime)
+evals/.cache/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
