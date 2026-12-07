@@ -1,8 +1,8 @@
 """Reciprocal Rank Fusion (Cormack, Clarke & Buettcher, SIGIR 2009).
 
 RRF merges ranked lists using ranks only: score(d) = sum over lists of 1 / (k + rank(d)).
-It needs no score normalisation, which matters here because `ts_rank_cd` and cosine
-similarity live on unrelated scales.
+It needs no score normalisation, which matters here because IDF-weighted keyword scores and
+cosine similarity live on unrelated scales.
 """
 
 from __future__ import annotations

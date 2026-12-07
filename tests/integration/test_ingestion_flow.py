@@ -104,6 +104,40 @@ async def test_keyword_search_matches_questions_on_any_term(
     assert sorted(headings[1:]) == ["Deployment", "Deployment > Database"]
 
 
+RUNBOOK = b"""# Routing
+
+The service routes each request. The service retries, and the service logs every retry.
+
+# Auditing
+
+The service writes an audit trail for every change.
+
+# Isolation
+
+Quarantine mode isolates a node that keeps failing health checks.
+"""
+
+
+async def test_keyword_search_weights_rare_terms_above_repeated_common_ones(
+    client: httpx.AsyncClient, worker: Worker
+) -> None:
+    collection_id = await create_collection(client, "runbook")
+    response = await upload(client, collection_id, "runbook.md", RUNBOOK, "text/markdown")
+    assert response.status_code == 202, response.text
+    await worker.run_until_idle()
+
+    response = await client.post(
+        f"/v1/collections/{collection_id}/search",
+        json={"query": "service quarantine", "mode": "keyword"},
+    )
+    hits = response.json()["results"]
+    # "service" is in two of three chunks and repeated in one; "quarantine" is in one only.
+    # Rarity, not repetition, decides the order.
+    assert hits[0]["heading"] == "Isolation"
+    assert sorted(hit["heading"] for hit in hits[1:]) == ["Auditing", "Routing"]
+    assert hits[0]["score"] > hits[1]["score"] == pytest.approx(hits[2]["score"])
+
+
 async def test_search_is_scoped_to_the_collection(
     client: httpx.AsyncClient, worker: Worker
 ) -> None:

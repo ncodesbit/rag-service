@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import func, literal_column, select, text
+from sqlalchemy import select, text
 
 from rag_service.db.models import Chunk, Document
 from rag_service.retrieval.fusion import reciprocal_rank_fusion
@@ -21,20 +20,50 @@ if TYPE_CHECKING:
 
 SearchMode = Literal["hybrid", "vector", "keyword"]
 
-_WORD = re.compile(r"\w+")
-
-
-def keyword_query(query: str) -> str:
-    """Rewrite free text as an OR query for `websearch_to_tsquery`.
-
-    `websearch_to_tsquery` ANDs bare terms, so a natural-language question only matches chunks
-    that contain every one of its words and usually matches nothing. Joining the words with
-    `or` keeps any chunk that shares a term and leaves ordering to `ts_rank_cd`, which rewards
-    chunks matching more of the terms close together. Stop words are dropped by Postgres.
+# Keyword ranking: each query term that a chunk contains adds the term's BM25 inverse document
+# frequency, computed over the collection at query time. Postgres' built-in `ts_rank` and
+# `ts_rank_cd` weigh every term equally, so with natural-language questions common words
+# dominate; weighting by rarity lifted keyword nDCG@10 on SciFact from 0.43 to 0.66 (see
+# README, "Evaluation"). Term frequency and chunk length are deliberately ignored: chunks are
+# already length-bounded by the chunker.
+#
+# Terms come from `to_tsvector('english', query)`, so they are stemmed and stop words are gone,
+# matching the stored `tsv` column. Each lexeme is matched as an exact tsquery term, so no
+# user text is ever parsed as tsquery syntax.
+_KEYWORD_SEARCH = text(
     """
-    terms = dict.fromkeys(word.lower() for word in _WORD.findall(query))
-    terms.pop("or", None)  # would be read as the operator
-    return " or ".join(terms)
+    WITH terms AS (
+        SELECT DISTINCT quote_literal(lexeme)::tsquery AS term
+        FROM unnest(tsvector_to_array(to_tsvector('english', :query))) AS lexeme
+    ),
+    corpus AS (
+        SELECT count(*)::float8 AS n FROM chunks WHERE collection_id = :collection_id
+    ),
+    weighted AS (
+        SELECT t.term, ln((corpus.n - df.n + 0.5) / (df.n + 0.5) + 1) AS idf
+        FROM terms t
+        CROSS JOIN corpus
+        CROSS JOIN LATERAL (
+            SELECT count(*)::float8 AS n FROM chunks c
+            WHERE c.collection_id = :collection_id AND c.tsv @@ t.term
+        ) df
+    ),
+    ranked AS (
+        SELECT c.id, sum(w.idf) AS score
+        FROM chunks c
+        JOIN weighted w ON c.tsv @@ w.term
+        WHERE c.collection_id = :collection_id
+        GROUP BY c.id
+        ORDER BY score DESC, c.id
+        LIMIT :limit
+    )
+    SELECT c.id, c.document_id, d.filename, c.ordinal, c.heading, c.text, r.score
+    FROM ranked r
+    JOIN chunks c ON c.id = r.id
+    JOIN documents d ON d.id = c.document_id
+    ORDER BY r.score DESC, c.id
+    """
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,18 +162,8 @@ class SearchService:
         ]
 
     async def _keyword(self, collection_id: uuid.UUID, query: str, *, limit: int) -> list[Row[Any]]:
-        tsquery = func.websearch_to_tsquery(
-            literal_column("'english'::regconfig"), keyword_query(query)
-        )
-        score = func.ts_rank_cd(Chunk.tsv, tsquery)
-        stmt = (
-            select(*_COLUMNS, score.label("score"))
-            .join(Document, Document.id == Chunk.document_id)
-            .where(Chunk.collection_id == collection_id, Chunk.tsv.bool_op("@@")(tsquery))
-            .order_by(score.desc(), Chunk.id)
-            .limit(limit)
-        )
-        return list((await self._session.execute(stmt)).all())
+        params = {"collection_id": collection_id, "query": query, "limit": limit}
+        return list((await self._session.execute(_KEYWORD_SEARCH, params)).all())
 
     async def _vector(self, collection_id: uuid.UUID, query: str, *, limit: int) -> list[Row[Any]]:
         embedding = await self._embedder.embed_query(query)
