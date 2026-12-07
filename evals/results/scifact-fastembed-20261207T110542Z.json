@@ -1,0 +1,67 @@
+{
+  "dataset": {
+    "name": "BEIR/scifact",
+    "split": "test",
+    "url": "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip",
+    "license": "CC BY-NC 2.0",
+    "documents": 5183,
+    "queries": 300,
+    "subset": false
+  },
+  "config": {
+    "embedder": "fastembed",
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "chunk_size": 1000,
+    "chunk_overlap": 150,
+    "retrieval_candidates": 50,
+    "rrf_k": 60,
+    "hnsw_ef_search": 100,
+    "depth": 50
+  },
+  "ingest": {
+    "documents": 5183,
+    "chunks": 10099,
+    "failed": 0,
+    "duplicates_skipped": 0,
+    "seconds": 509.1
+  },
+  "environment": {
+    "postgres": "16.2",
+    "pgvector": "0.6.2",
+    "python": "3.12.10",
+    "platform": "Darwin arm64"
+  },
+  "results": {
+    "hybrid": {
+      "recall@5": 0.784,
+      "recall@10": 0.8676,
+      "mrr@10": 0.692,
+      "ndcg@10": 0.7282,
+      "latency_ms": {
+        "p50": 16.8,
+        "p95": 26.2
+      }
+    },
+    "vector": {
+      "recall@5": 0.7819,
+      "recall@10": 0.8529,
+      "mrr@10": 0.688,
+      "ndcg@10": 0.7249,
+      "latency_ms": {
+        "p50": 9.4,
+        "p95": 13.0
+      }
+    },
+    "keyword": {
+      "recall@5": 0.7054,
+      "recall@10": 0.7754,
+      "mrr@10": 0.6239,
+      "ndcg@10": 0.6552,
+      "latency_ms": {
+        "p50": 7.1,
+        "p95": 11.9
+      }
+    }
+  },
+  "created_at": "2026-12-07T11:05:42+00:00"
+}
