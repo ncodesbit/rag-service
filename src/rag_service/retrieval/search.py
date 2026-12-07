@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -19,6 +20,21 @@ if TYPE_CHECKING:
     from rag_service.retrieval.embedders import Embedder
 
 SearchMode = Literal["hybrid", "vector", "keyword"]
+
+_WORD = re.compile(r"\w+")
+
+
+def keyword_query(query: str) -> str:
+    """Rewrite free text as an OR query for `websearch_to_tsquery`.
+
+    `websearch_to_tsquery` ANDs bare terms, so a natural-language question only matches chunks
+    that contain every one of its words and usually matches nothing. Joining the words with
+    `or` keeps any chunk that shares a term and leaves ordering to `ts_rank_cd`, which rewards
+    chunks matching more of the terms close together. Stop words are dropped by Postgres.
+    """
+    terms = dict.fromkeys(word.lower() for word in _WORD.findall(query))
+    terms.pop("or", None)  # would be read as the operator
+    return " or ".join(terms)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +133,9 @@ class SearchService:
         ]
 
     async def _keyword(self, collection_id: uuid.UUID, query: str, *, limit: int) -> list[Row[Any]]:
-        tsquery = func.websearch_to_tsquery(literal_column("'english'::regconfig"), query)
+        tsquery = func.websearch_to_tsquery(
+            literal_column("'english'::regconfig"), keyword_query(query)
+        )
         score = func.ts_rank_cd(Chunk.tsv, tsquery)
         stmt = (
             select(*_COLUMNS, score.label("score"))

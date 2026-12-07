@@ -90,6 +90,20 @@ async def test_upload_ingest_and_search_in_every_mode(
             assert top["score"] == pytest.approx(2 / 61)
 
 
+async def test_keyword_search_matches_questions_on_any_term(
+    client: httpx.AsyncClient, worker: Worker
+) -> None:
+    collection_id, _ = await ingest_guide(client, worker)
+    response = await client.post(
+        f"/v1/collections/{collection_id}/search",
+        json={"query": "Which store does the rate limiter use?", "mode": "keyword"},
+    )
+    headings = [hit["heading"] for hit in response.json()["results"]]
+    # "store" and "use" also appear elsewhere; the chunk matching most terms ranks first.
+    assert headings[0] == "Deployment > Cache"
+    assert sorted(headings[1:]) == ["Deployment", "Deployment > Database"]
+
+
 async def test_search_is_scoped_to_the_collection(
     client: httpx.AsyncClient, worker: Worker
 ) -> None:
