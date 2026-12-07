@@ -218,22 +218,24 @@ docker compose up -d postgres   # or any migrated Postgres + pgvector in DATABAS
 make eval                       # options: make eval ARGS="--limit-queries 50 --max-docs 1000"
 ```
 
-Results from one full run (all 5,183 abstracts, 300 test claims) at commit `506f253`, on an
+Results from one full run (all 5,183 abstracts, 300 test claims) at commit `18fcc66`, on an
 Apple-silicon Mac with PostgreSQL 16.2, pgvector 0.6.2 and `BAAI/bge-small-en-v1.5` embeddings
 (10,099 chunks):
 
 | Mode    | Recall@5 | Recall@10 | MRR@10 | nDCG@10 | p50 ms | p95 ms |
 |---------|----------|-----------|--------|---------|--------|--------|
-| hybrid  | 0.784    | 0.868     | 0.692  | 0.728   | 16.8   | 26.2   |
-| vector  | 0.782    | 0.853     | 0.688  | 0.725   | 9.4    | 13.0   |
-| keyword | 0.705    | 0.775     | 0.624  | 0.655   | 7.1    | 11.9   |
+| hybrid  | 0.792    | 0.861     | 0.692  | 0.727   | 15.3   | 22.5   |
+| vector  | 0.769    | 0.855     | 0.684  | 0.723   | 9.0    | 12.7   |
+| keyword | 0.709    | 0.775     | 0.626  | 0.656   | 6.1    | 10.3   |
 
-Latency is the search call alone, measured in-process on one laptop: useful for comparing
-modes, not as a capacity figure. The full report is in [`evals/results/`](evals/results/).
+Latency is the search call alone (query embedding included), measured in-process on one
+laptop after the tables are analyzed and each mode has run 20 untimed queries: useful for
+comparing modes, not as a capacity figure. The full report is in
+[`evals/results/`](evals/results/).
 
 **What the evaluation changed.** The first version ranked keyword matches with Postgres'
 `ts_rank_cd`, and on this benchmark that made hybrid search *worse* than vector search alone
-(nDCG@10 0.643 against 0.725). `ts_rank_cd` weighs every query term equally, so the common
+(nDCG@10 0.647 against 0.723). `ts_rank_cd` weighs every query term equally, so the common
 words in a question filled the keyword list with weak matches, and fusion let them push good
 vector hits down. [`evals/compare_keyword_rankers.py`](evals/compare_keyword_rankers.py)
 compared five keyword rankers on the same ingested corpus, each on its own and fused with the
@@ -241,18 +243,26 @@ vector results:
 
 | Keyword ranker (matching any query term unless noted) | Keyword nDCG@10 | Hybrid nDCG@10 |
 |---|---|---|
-| `ts_rank_cd` (first version) | 0.430 | 0.643 |
-| `ts_rank_cd`, every term required | 0.062 | 0.728 |
-| `ts_rank` | 0.593 | 0.695 |
-| `ts_rank`, length-normalised | 0.592 | 0.696 |
+| `ts_rank_cd` (first version) | 0.434 | 0.647 |
+| `ts_rank_cd`, every term required | 0.062 | 0.726 |
+| `ts_rank` | 0.592 | 0.699 |
+| `ts_rank`, length-normalised | 0.591 | 0.694 |
 | Sum of matched terms' BM25 IDF (adopted) | 0.656 | 0.727 |
 
 Requiring every term scores well in hybrid only because the keyword list is nearly always
 empty, which turns hybrid into vector search. IDF weighting is the one option that makes
 keyword search useful on its own and keeps hybrid at least level with vector. Down-weighting
-the keyword list in fusion (weights 0.5 and 0.3) moved hybrid nDCG@10 by less than 0.005, so
-fusion stays unweighted. The two tables come from separate ingests of the corpus, which is
-why the IDF hybrid figures differ in the third decimal place.
+the keyword list in fusion (weights 0.5 and 0.3) raised hybrid nDCG@10 by 0.003 and 0.007.
+Those weights would be fitted to the same 300 test claims they are scored on, so fusion stays
+unweighted. Both tables come from the same ingest of the corpus.
+
+**What measuring latency caught.** Hybrid latency swung between 17 and 65 ms at the median
+from one full run to the next. Analyzing the tables before timing made hybrid consistently
+slow, and keyword search with it. With fresh statistics, Postgres planned the join between
+query terms and chunks as a scan of every chunk against every term instead of one GIN index
+lookup per term, which cost 56 ms instead of 6 ms at the median. The keyword query now fetches
+each term's posting list in a subquery the planner cannot flatten, and returns the same
+results on all 300 claims.
 
 On SciFact, hybrid ends up level with vector search, with slightly higher recall at 10. Its
 queries are paraphrased scientific claims, which is where embeddings are strongest. The case

@@ -165,7 +165,11 @@ Search always runs inside one collection.
   term equally, which let common words dominate: on SciFact, IDF weighting lifted keyword
   nDCG@10 from 0.43 to 0.66 (see the README's evaluation section). Term frequency and chunk
   length are left out; the chunker already bounds chunk length. Each term is matched as an
-  exact lexeme, so user text is never parsed as tsquery syntax.
+  exact lexeme, so user text is never parsed as tsquery syntax. The query works like an
+  inverted index: one GIN index scan per term fetches its posting list, whose length is the
+  term's document frequency, and scores come from unnesting the lists. That scan sits in a
+  LATERAL aggregate because a plain join on `tsv @@ term` was planned, once statistics were
+  fresh, as every chunk against every term: nine times slower on SciFact.
 - **Vector:** the question is embedded with the same model as the chunks (through
   FastEmbed's query path) and matched by cosine distance on an HNSW index (`m = 16`, `ef_construction = 64`, `hnsw.ef_search` set per query from
   `HNSW_EF_SEARCH`). On pgvector 0.8 and later, iterative index scans are switched on so the
