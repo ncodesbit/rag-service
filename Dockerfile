@@ -5,7 +5,7 @@ ARG PYTHON_IMAGE=python:3.12-slim-trixie
 # ---------------------------------------------------------------------------------------
 # Build: resolve the locked dependencies and install the project into /app/.venv.
 # ---------------------------------------------------------------------------------------
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
 
 FROM ${PYTHON_IMAGE} AS builder
 COPY --from=uv /uv /usr/local/bin/uv
